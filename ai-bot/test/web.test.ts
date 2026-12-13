@@ -283,5 +283,7 @@ describe("файлы страницы", () => {
   it("в index.html нет встроенных скриптов и стилей (иначе их запретит CSP)", () => {
     const html = readFileSync(path.resolve(import.meta.dirname, "../web/index.html"), "utf8");
     expect(html).not.toMatch(/<script>(?!<\/script>)|\sstyle=|\son\w+=/);
+    // человек видит, что отвечает ИИ (подпись выбрал владелец, решение 184)
+    expect(html).toContain("Отвечает ИИ, может ошибаться");
   });
 });
