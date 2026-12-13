@@ -46,6 +46,16 @@ export interface Config {
   allowedIds: Set<number>;
   /** Админам лимит не мешает, им доступна /usage. */
   adminIds: Set<number>;
+  /** Мини-приложение: публичный HTTPS-адрес (кнопка в боте). Пусто — кнопки нет. */
+  webUrl: string;
+  /** Порт веб-сервера мини-приложения; 0 — сервер не запускается. */
+  webPort: number;
+  /** База чатов мини-приложения (SQLite). */
+  webDbFile: string;
+  /** Чат, в котором не писали столько дней, удаляется. */
+  webKeepDays: number;
+  /** Сколько чатов хранится у одного человека; старые сверх этого удаляются. */
+  webMaxChats: number;
 }
 
 /** Разбор .env: KEY=value, # комментарии, кавычки вокруг значения. */
@@ -120,5 +130,27 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     photoMaxPx: int(env, "AI_PHOTO_MAX_PX", 1280, 200, 2576),
     allowedIds: ids(env.AI_ALLOWED_IDS),
     adminIds: ids(env.AI_ADMIN_IDS),
+    ...webConfig(env),
+  };
+}
+
+/**
+ * Мини-приложение включается адресом AI_WEB_URL (Telegram открывает только HTTPS)
+ * или портом AI_WEB_PORT (для разработки). Порт по умолчанию — SERVER_PORT,
+ * который Pterodactyl передаёт серверу сам.
+ */
+function webConfig(env: NodeJS.ProcessEnv): Pick<Config, "webUrl" | "webPort" | "webDbFile" | "webKeepDays" | "webMaxChats"> {
+  const webUrl = (env.AI_WEB_URL?.trim() ?? "").replace(/\/+$/, "");
+  if (webUrl && !/^https:\/\/[^\s/]+(\/\S*)?$/.test(webUrl)) throw new Error(`AI_WEB_URL: нужен адрес https://…, сейчас «${webUrl}»`);
+  const explicitPort = int(env, "AI_WEB_PORT", 0, 0, 65535);
+  const panelPort = int(env, "SERVER_PORT", 0, 0, 65535);
+  const webPort = explicitPort || (webUrl ? panelPort : 0);
+  if (webUrl && !webPort) throw new Error("AI_WEB_URL задан, а порта нет: укажи AI_WEB_PORT (в панели его даёт SERVER_PORT)");
+  return {
+    webUrl,
+    webPort,
+    webDbFile: env.AI_WEB_DB?.trim() || path.resolve(process.cwd(), "web-chats.db"),
+    webKeepDays: int(env, "AI_WEB_KEEP_DAYS", 30, 1, 3650),
+    webMaxChats: int(env, "AI_WEB_MAX_CHATS", 50, 1, 1000),
   };
 }

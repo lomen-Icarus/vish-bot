@@ -108,3 +108,37 @@ export async function downloadTelegramFile(botToken: string, filePath: string, m
   }
   return buf;
 }
+
+export interface FileLimits {
+  maxPdfPages: number;
+  maxFileChars: number;
+}
+
+/**
+ * Скачанный документ → блок для Claude, или объяснение, почему не подошёл
+ * (тогда лимит не тратится). Общее для документа в боте и вложения в мини-приложении.
+ */
+export async function documentToBlock(name: string, kind: FileKind, data: Uint8Array, lim: FileLimits): Promise<FileBlock | string> {
+  if (kind.kind === "unsupported") return UNSUPPORTED_TEXT;
+  if (kind.kind === "image") return imageBlock(data, kind.mediaType);
+  if (kind.kind === "pdf") {
+    let pages: number;
+    try {
+      pages = await pdfPages(data);
+    } catch {
+      return "Не получилось открыть этот PDF. Может, он повреждён или под паролем?";
+    }
+    if (pages > lim.maxPdfPages) return `В PDF ${pages} стр., а я читаю до ${lim.maxPdfPages}. Пришли нужные страницы отдельным файлом.`;
+    return pdfBlock(data);
+  }
+  const t = decodeText(data, lim.maxFileChars);
+  if (!t) return "Это не похоже на текстовый файл. Пришли PDF, картинку или текст.";
+  return textBlock(name, t.text, t.cut);
+}
+
+export const UNSUPPORTED_TEXT = "Такой файл я пока не читаю. Пришли PDF, картинку или текстовый файл (.txt, .md, .csv, код).";
+
+/** Подпись файла в истории: «PDF: лаба.pdf». */
+export function fileLabel(name: string, kind: FileKind): string {
+  return `${kind.kind === "image" ? "картинка" : kind.kind === "pdf" ? "PDF" : "файл"}: ${name}`;
+}

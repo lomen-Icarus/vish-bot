@@ -32,3 +32,5 @@ status/.hallmark/shots/
 # Счётчики дня ВИШ AI (ai-bot/usage.json) — только на сервере
 usage.json
 usage.json.tmp
+# ВИШ AI: чаты мини-приложения — только на сервере
+web-chats.db*
