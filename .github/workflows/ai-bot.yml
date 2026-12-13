@@ -42,7 +42,7 @@ jobs:
       - name: Package release
         run: |
           mkdir -p release
-          cp -r dist index.js package.json package-lock.json .env.example release/
+          cp -r dist web index.js package.json package-lock.json .env.example release/
           printf 'omit=dev\naudit=false\nfund=false\n' > release/.npmrc
           tar -C release -czf ../ai-bot.tar.gz .
       - uses: actions/upload-artifact@v4

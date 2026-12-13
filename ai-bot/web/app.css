@@ -1,0 +1,181 @@
+/*
+ * ВИШ AI — мини-приложение. Раскладка привычная для чатов с ИИ (список чатов
+ * слева, переписка, поле ввода внизу), оформление своё: цвета темы Telegram и
+ * вишнёвый акцент ВИШ. Цвета фона и текста берутся из --tg-theme-* (их ставит
+ * telegram-web-app.js), поэтому светлая и тёмная тема Telegram подхватываются сами.
+ */
+:root {
+  --accent: #9b1c40;
+  --accent-ink: #fff;
+  --bg: var(--tg-theme-bg-color, #ffffff);
+  --ink: var(--tg-theme-text-color, #1d1417);
+  --muted: var(--tg-theme-hint-color, #7b6a70);
+  --side: var(--tg-theme-secondary-bg-color, #f6f1f3);
+  --sunken: color-mix(in srgb, var(--ink) 6%, var(--bg));
+  --line: color-mix(in srgb, var(--ink) 12%, var(--bg));
+  --code-bg: color-mix(in srgb, var(--ink) 5%, var(--bg));
+  --link: var(--tg-theme-link-color, #9b1c40);
+  --danger: var(--tg-theme-destructive-text-color, #c62828);
+  --radius: 18px;
+  --top: calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px));
+  --bottom: calc(var(--tg-safe-area-inset-bottom, 0px) + var(--tg-content-safe-area-inset-bottom, 0px));
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  /* подсветка кода */
+  --hl-kw: #a3174a;
+  --hl-str: #2f7d32;
+  --hl-num: #a35c00;
+  --hl-com: #8a8086;
+  --hl-fn: #1d5fa8;
+}
+:root.dark {
+  --accent: #e0577c;
+  --accent-ink: #1a0d11;
+  --hl-kw: #ff7aa2;
+  --hl-str: #8fd18a;
+  --hl-num: #f0b35a;
+  --hl-com: #8e858a;
+  --hl-fn: #7fb6ff;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--font); -webkit-text-size-adjust: 100%; }
+body { overflow: hidden; overscroll-behavior: none; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+.app { position: fixed; inset: 0; height: var(--tg-viewport-height, 100dvh); display: flex; }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+
+/* Верхняя панель */
+.topbar { display: flex; align-items: center; gap: 4px; padding: calc(var(--top) + 6px) 8px 6px; border-bottom: 1px solid transparent; }
+.topbar.scrolled { border-bottom-color: var(--line); }
+.icon-btn { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; color: var(--ink); flex: none; }
+.icon-btn:active { background: var(--sunken); }
+.chat-title { flex: 1; min-width: 0; text-align: center; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 8px; border-radius: 12px; }
+.chat-title:active { background: var(--sunken); }
+
+/* Боковая панель: на телефоне выезжает поверх, на широком экране стоит рядом */
+.sidebar { width: 300px; max-width: 85vw; background: var(--side); display: flex; flex-direction: column; padding: calc(var(--top) + 8px) 10px calc(var(--bottom) + 10px); }
+.sidebar-head { display: flex; align-items: center; gap: 8px; padding: 0 4px 10px; }
+.brand-logo { width: 28px; height: 28px; }
+.brand-name { font-weight: 700; font-size: 18px; flex: 1; }
+.new-chat { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; font-weight: 600; color: var(--accent); }
+.new-chat:active, .chat-item:active { background: var(--sunken); }
+.side-label { font-size: 13px; color: var(--muted); padding: 14px 12px 6px; }
+.chat-list { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.chat-item { display: flex; align-items: center; border-radius: 12px; }
+.chat-item.active { background: color-mix(in srgb, var(--accent) 12%, var(--side)); }
+.chat-open { flex: 1; min-width: 0; text-align: left; padding: 10px 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-more { width: 36px; height: 36px; color: var(--muted); border-radius: 10px; display: grid; place-items: center; }
+.chat-empty { color: var(--muted); padding: 8px 12px; font-size: 14px; }
+.sidebar-foot { border-top: 1px solid var(--line); padding: 10px 6px 0; font-size: 13px; color: var(--muted); }
+.quota { margin-bottom: 4px; color: var(--ink); }
+.scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); z-index: 9; }
+@media (max-width: 799px) {
+  .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 10; transform: translateX(-105%); transition: transform .22s ease; box-shadow: 0 0 40px rgba(0, 0, 0, .25); }
+  .app.side-open .sidebar { transform: none; }
+}
+@media (min-width: 800px) {
+  #openSidebar, #closeSidebar { display: none; }
+  .scrim { display: none; }
+}
+
+/* Переписка */
+.scroller { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 8px 0 16px; }
+.messages, .welcome { max-width: 760px; margin: 0 auto; padding: 0 16px; }
+.welcome { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 14px; padding-bottom: 40px; }
+.welcome[hidden] { display: none; }
+.welcome-logo { width: 56px; height: 56px; }
+.greeting { font-size: 26px; line-height: 1.25; font-weight: 600; margin: 0; }
+.chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 520px; }
+.chip { border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px; font-size: 14px; background: var(--bg); }
+.chip:active { background: var(--sunken); }
+
+.msg { margin: 18px 0; }
+.msg-user { display: flex; flex-direction: column; align-items: flex-end; }
+.bubble { background: var(--sunken); border-radius: var(--radius); padding: 10px 14px; max-width: 85%; white-space: pre-wrap; word-wrap: break-word; overflow-wrap: anywhere; }
+.file-tag { font-size: 13px; color: var(--muted); background: var(--sunken); border-radius: 10px; padding: 4px 10px; margin-bottom: 6px; max-width: 85%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-ai { display: flex; gap: 10px; }
+.ai-avatar { width: 26px; height: 26px; flex: none; margin-top: 2px; }
+.ai-body { flex: 1; min-width: 0; }
+.ai-status { color: var(--muted); font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.dots { display: inline-flex; gap: 4px; }
+.dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: blink 1.2s infinite ease-in-out; }
+.dots i:nth-child(2) { animation-delay: .2s; }
+.dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+.ai-actions { display: flex; gap: 2px; margin-top: 4px; color: var(--muted); }
+.ai-actions button { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; }
+.ai-actions button:active { background: var(--sunken); }
+.ai-actions svg { width: 18px; height: 18px; }
+.ai-note { font-size: 13px; color: var(--muted); margin-top: 4px; }
+.ai-error { color: var(--danger); }
+
+/* Markdown */
+.md { word-wrap: break-word; overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p, .md ul, .md ol, .md blockquote, .md pre, .md table, .md .code { margin: 0 0 12px; }
+.md h1, .md h2, .md h3, .md h4 { line-height: 1.3; margin: 18px 0 8px; }
+.md h1 { font-size: 22px; } .md h2 { font-size: 19px; } .md h3, .md h4 { font-size: 17px; }
+.md ul, .md ol { padding-left: 24px; }
+.md li { margin: 3px 0; }
+.md li > ul, .md li > ol { margin: 3px 0; }
+.md blockquote { border-left: 3px solid var(--line); padding-left: 12px; color: var(--muted); }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+.md a { color: var(--link); text-decoration: underline; text-underline-offset: 2px; }
+.md code { font-family: var(--mono); font-size: .88em; background: var(--code-bg); border-radius: 6px; padding: 1px 5px; }
+.md .table-wrap { overflow-x: auto; margin: 0 0 12px; }
+.md table { border-collapse: collapse; font-size: 14px; margin: 0; }
+.md th, .md td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+.md th { background: var(--code-bg); }
+.code { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--code-bg); }
+.code-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); padding: 4px 6px 4px 12px; border-bottom: 1px solid var(--line); }
+.code-copy { font-size: 12px; color: var(--muted); padding: 4px 8px; border-radius: 8px; }
+.code-copy:active { background: var(--sunken); }
+.code pre { margin: 0; padding: 10px 12px; overflow-x: auto; font: 13px/1.5 var(--mono); tab-size: 4; }
+.code pre code { background: none; padding: 0; font-size: inherit; }
+.hl-kw { color: var(--hl-kw); font-weight: 600; }
+.hl-str { color: var(--hl-str); }
+.hl-num { color: var(--hl-num); }
+.hl-com { color: var(--hl-com); font-style: italic; }
+.hl-fn { color: var(--hl-fn); }
+
+/* Поле ввода */
+.composer-wrap { padding: 6px 12px calc(var(--bottom) + 8px); }
+.composer, .notice, .disclaimer { max-width: 760px; margin-left: auto; margin-right: auto; }
+.composer { border: 1px solid var(--line); border-radius: 22px; background: var(--bg); padding: 10px 10px 6px 14px; box-shadow: 0 2px 10px rgba(0, 0, 0, .06); }
+.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.composer textarea { display: block; width: 100%; border: 0; outline: 0; resize: none; background: transparent; color: var(--ink); font: 16px/1.45 var(--font); max-height: 40vh; padding: 2px 0; }
+.composer textarea::placeholder { color: var(--muted); }
+.composer-row { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.attach { position: relative; overflow: hidden; color: var(--muted); border: 1px solid var(--line); width: 34px; height: 34px; border-radius: 50%; }
+.attach input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.composer-hint { flex: 1; font-size: 12px; color: var(--muted); text-align: right; }
+.send { width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; flex: none; }
+.send:disabled { opacity: .35; cursor: default; }
+.send .i-stop { display: none; }
+.send.stop .i-send { display: none; }
+.send.stop .i-stop { display: block; fill: currentColor; stroke: none; }
+.attachment { display: flex; align-items: center; gap: 6px; background: var(--sunken); border-radius: 10px; padding: 4px 4px 4px 10px; margin: 0 0 8px; font-size: 14px; max-width: 100%; }
+.attachment[hidden] { display: none; }
+.attachment-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachment-remove { width: 28px; height: 28px; border-radius: 8px; font-size: 20px; line-height: 1; color: var(--muted); }
+.notice { font-size: 13px; color: var(--muted); text-align: center; padding: 0 8px 6px; }
+.notice.warn { color: var(--danger); }
+.disclaimer { font-size: 12px; color: var(--muted); text-align: center; padding-top: 6px; }
+
+/* Экран «открой из Telegram», диалог, всплывашка */
+.gate { position: fixed; inset: 0; background: var(--bg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; z-index: 30; }
+.gate[hidden], .dialog[hidden], .toast[hidden], .scrim[hidden] { display: none; }
+.dialog { position: fixed; inset: 0; background: rgba(0, 0, 0, .4); display: grid; place-items: center; z-index: 20; padding: 20px; }
+.dialog-box { background: var(--bg); border-radius: 18px; padding: 18px; width: 100%; max-width: 360px; }
+.dialog-title { font-weight: 600; margin-bottom: 10px; }
+.dialog-input { width: 100%; font: inherit; color: var(--ink); background: var(--sunken); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; outline: 0; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.btn { padding: 8px 14px; border-radius: 12px; font-weight: 600; }
+.btn-accent { background: var(--accent); color: var(--accent-ink); }
+.toast { position: fixed; left: 50%; bottom: calc(var(--bottom) + 120px); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 14px; font-size: 14px; z-index: 40; max-width: 90vw; text-align: center; }
+.md .al-right { text-align: right; }
+.md .al-center { text-align: center; }

@@ -3,12 +3,15 @@
  * PDF и текстовые файлы.
  * В логах — только id и цифры, без текста сообщений (репозиторий публичный).
  */
-import { Bot, type Context } from "grammy";
+import { Bot, InlineKeyboard, type Context } from "grammy";
 import { Claude, costUsd } from "./claude.js";
 import { loadConfig, loadDotEnv } from "./config.js";
-import { classify, decodeText, downloadTelegramFile, imageBlock, pdfBlock, pdfPages, pickPhoto, textBlock, type FileBlock } from "./files.js";
+import { classify, documentToBlock, downloadTelegramFile, fileLabel, imageBlock, pickPhoto, UNSUPPORTED_TEXT, type FileBlock } from "./files.js";
+import { isAllowed, limitMessage } from "./limits.js";
 import { History, Usage } from "./memory.js";
 import { replyText, splitForTelegram } from "./text.js";
+import { startWebServer } from "./web/server.js";
+import { ChatStore } from "./web/store.js";
 
 function log(event: string, data: Record<string, number | string | boolean> = {}): void {
   console.log(JSON.stringify({ t: new Date().toISOString(), event, ...data }));
@@ -23,18 +26,16 @@ async function main(): Promise<void> {
   const bot = new Bot(cfg.botToken);
   const busy = new Set<number>();
 
-  const allowed = (ctx: Context): boolean => {
-    const id = ctx.from?.id;
-    if (id === undefined) return false;
-    return cfg.allowedIds.size === 0 || cfg.allowedIds.has(id) || cfg.adminIds.has(id);
-  };
+  const allowed = (ctx: Context): boolean => ctx.from?.id !== undefined && isAllowed(cfg, ctx.from.id);
 
   bot.chatType("private").command("start", async (ctx) => {
     if (!allowed(ctx)) return;
     await ctx.reply(
       "Привет! Я ВИШ AI. Напиши вопрос обычным сообщением." +
         (cfg.dailyFileLimit > 0 ? `\nМожно прислать фото, PDF (до ${cfg.maxPdfPages} стр.) или текстовый файл, вопрос — в подписи.` : "") +
-        "\n/new — начать разговор заново.",
+        "\n/new — начать разговор заново." +
+        (cfg.webUrl ? "\n\nВ приложении — чаты со списком, код с подсветкой и таблицы:" : ""),
+      cfg.webUrl ? { reply_markup: new InlineKeyboard().webApp("Открыть ВИШ AI", cfg.webUrl) } : {},
     );
   });
 
@@ -64,28 +65,15 @@ async function main(): Promise<void> {
     const chatId = ctx.chat.id;
     const admin = cfg.adminIds.has(userId);
 
-    // Одно сообщение за раз: пока бот думает, второе не тратит деньги.
-    if (busy.has(chatId)) {
-      await ctx.reply("Ещё думаю над прошлым вопросом, подожди пару секунд.");
-      return;
-    }
-    if (usage.globalLeft(admin) <= 0) {
-      await ctx.reply("На сегодня бот уже ответил всем, кому мог: общий дневной лимит исчерпан. Продолжим завтра.");
-      return;
-    }
-    if (usage.left(userId, admin) <= 0) {
-      await ctx.reply(`На сегодня лимит (${cfg.dailyLimit} сообщений) исчерпан. Продолжим завтра.`);
-      return;
-    }
-    if (file && usage.filesLeft(userId, admin) <= 0) {
-      await ctx.reply(
-        cfg.dailyFileLimit === 0 ? "Файлы я пока не читаю, напиши вопрос текстом." : `На сегодня лимит файлов (${cfg.dailyFileLimit}) исчерпан. Текстом спрашивать можно.`,
-      );
+    // Одно сообщение за раз (и в боте, и в мини-приложении): пока бот думает, второе не тратит деньги.
+    const stop = limitMessage(cfg, usage, busy, userId, Boolean(file));
+    if (stop) {
+      await ctx.reply(stop);
       return;
     }
 
     const question = rawQuestion.length > cfg.maxInputChars ? `${rawQuestion.slice(0, cfg.maxInputChars)}…` : rawQuestion;
-    busy.add(chatId);
+    busy.add(userId);
     const typing = setInterval(() => void ctx.replyWithChatAction("typing").catch(() => {}), 4500);
     void ctx.replyWithChatAction("typing").catch(() => {});
     const started = Date.now();
@@ -112,7 +100,7 @@ async function main(): Promise<void> {
       await ctx.reply("Сейчас не получается ответить. Попробуй чуть позже.").catch(() => {});
     } finally {
       clearInterval(typing);
-      busy.delete(chatId);
+      busy.delete(userId);
     }
   }
 
@@ -151,31 +139,37 @@ async function main(): Promise<void> {
     const name = doc.file_name ?? "файл";
     const kind = classify(name, doc.mime_type);
     if (kind.kind === "unsupported") {
-      await ctx.reply("Такой файл я пока не читаю. Пришли PDF, картинку или текстовый файл (.txt, .md, .csv, код).");
+      await ctx.reply(UNSUPPORTED_TEXT);
       return;
     }
     await answer(ctx, ctx.message.caption?.trim() || DEFAULT_Q, {
-      label: `${kind.kind === "image" ? "картинка" : kind.kind === "pdf" ? "PDF" : "файл"}: ${name}`,
+      label: fileLabel(name, kind),
       load: async () => {
         if ((doc.file_size ?? 0) > maxBytes) return tooBig;
-        const data = await fetchFile(doc.file_id);
-        if (kind.kind === "image") return imageBlock(data, kind.mediaType);
-        if (kind.kind === "pdf") {
-          let pages: number;
-          try {
-            pages = await pdfPages(data);
-          } catch {
-            return "Не получилось открыть этот PDF. Может, он повреждён или под паролем?";
-          }
-          if (pages > cfg.maxPdfPages) return `В PDF ${pages} стр., а я читаю до ${cfg.maxPdfPages}. Пришли нужные страницы отдельным файлом.`;
-          return pdfBlock(data);
-        }
-        const t = decodeText(data, cfg.maxFileChars);
-        if (!t) return "Это не похоже на текстовый файл. Пришли PDF, картинку или текст.";
-        return textBlock(name, t.text, t.cut);
+        return documentToBlock(name, kind, await fetchFile(doc.file_id), cfg);
       },
     });
   });
+
+  if (cfg.webPort) {
+    const store = new ChatStore(cfg.webDbFile, { keepDays: cfg.webKeepDays, maxChats: cfg.webMaxChats });
+    store.sweep();
+    setInterval(() => {
+      const removed = store.sweep();
+      if (removed) log("web_sweep", { chats: removed });
+    }, 60 * 60_000).unref();
+    await startWebServer(
+      { cfg, usage, busy, store, log, stream: (h, q, f, onText, signal) => claude.stream(h, q, f, onText, signal) },
+      cfg.webPort,
+    );
+    log("web_start", { port: cfg.webPort, url: Boolean(cfg.webUrl) });
+  }
+  if (cfg.webUrl) {
+    // Кнопка «ВИШ AI» слева от поля ввода во всех личных чатах с ботом.
+    await bot.api
+      .setChatMenuButton({ menu_button: { type: "web_app", text: "ВИШ AI", web_app: { url: cfg.webUrl } } })
+      .catch((err: unknown) => log("menu_button_error", { name: err instanceof Error ? err.name : "unknown" }));
+  }
 
   bot.catch((err) => log("bot_error", { name: err.error instanceof Error ? err.error.name : "unknown" }));
   setInterval(() => history.sweep(), 10 * 60_000).unref();
