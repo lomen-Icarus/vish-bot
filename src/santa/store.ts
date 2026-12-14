@@ -17,6 +17,12 @@ export interface SantaPlayer {
   registeredAt: string;
   /** Через какого бота записывался в последний раз: туда ему и пишем (решение 157). */
   via: SantaVia;
+  /** Ник в Telegram без @ (решение 186); null — ника нет или ещё не узнавали. */
+  tgUsername: string | null;
+  /** Имя и фамилия из профиля Telegram — когда ника нет. */
+  tgName: string | null;
+  /** Когда последний раз спрашивали профиль у Telegram, ISO; null — ни разу. */
+  tgCheckedAt: string | null;
 }
 
 /** Что бот ждёт от человека текстом. */
@@ -39,9 +45,12 @@ interface PlayerRow {
   recipient_id: number | null;
   registered_at: string;
   via: string;
+  tg_username: string | null;
+  tg_name: string | null;
+  tg_checked_at: string | null;
 }
 
-const toPlayer = (r: PlayerRow): SantaPlayer => ({ userId: r.user_id, name: r.name, wishes: r.wishes, done: !!r.done, recipientId: r.recipient_id, registeredAt: r.registered_at, via: r.via === "santa" ? "santa" : "vish" });
+const toPlayer = (r: PlayerRow): SantaPlayer => ({ userId: r.user_id, name: r.name, wishes: r.wishes, done: !!r.done, recipientId: r.recipient_id, registeredAt: r.registered_at, via: r.via === "santa" ? "santa" : "vish", tgUsername: r.tg_username ?? null, tgName: r.tg_name ?? null, tgCheckedAt: r.tg_checked_at ?? null });
 
 const META_MONEY = "santa_money";
 const META_PLACE = "santa_place";
@@ -90,6 +99,11 @@ export class SantaStore {
       this.db.prepare("DELETE FROM santa_input WHERE user_id = ?").run(userId);
     })();
     return { santaId };
+  }
+
+  /** Профиль Telegram участника (решение 186): ник и имя на момент проверки. */
+  setTgProfile(userId: number, username: string | null, name: string | null): void {
+    this.db.prepare("UPDATE santa_players SET tg_username = ?, tg_name = ?, tg_checked_at = ? WHERE user_id = ?").run(username, name, new Date().toISOString(), userId);
   }
 
   assigned(): Map<number, number> {

@@ -8,7 +8,7 @@ import { openDatabase } from "../src/db/index.js";
 import { Repo } from "../src/db/repo.js";
 import { createBot } from "../src/bot/index.js";
 import { mainKeyboard, menuFor, menuWithoutSanta, menuWithSanta } from "../src/bot/keyboards.js";
-import { SANTA_CHAT_URL, parseKeyHolder, parseMoney, repairSantaMenus } from "../src/bot/santa.js";
+import { SANTA_CHAT_URL, stripProfileLinks, parseKeyHolder, parseMoney, repairSantaMenus } from "../src/bot/santa.js";
 import { SantaStore } from "../src/santa/store.js";
 import { cleanAssigned, freeChains, planDraw, type DrawResult } from "../src/santa/draw.js";
 import type { Deps, PendingState } from "../src/bot/context.js";
@@ -39,14 +39,21 @@ function setup(opts: { known?: Record<string, string> } = {}) {
   const bot = createBot(deps);
   bot.botInfo = ME;
   const calls: Call[] = [];
+  /** Что Telegram ответит на getChat: профиль по id; нет записи — «chat not found». */
+  const profiles: Record<number, { first_name: string; last_name?: string; username?: string }> = {};
   let next = 5000;
   bot.api.config.use(async (_prev, method, payload) => {
     const p = payload as Record<string, unknown>;
     calls.push({ method, payload: p });
+    if (method === "getChat") {
+      const prof = profiles[Number(p.chat_id)];
+      if (!prof) return { ok: false, error_code: 400, description: "Bad Request: chat not found" } as never;
+      return { ok: true, result: { id: p.chat_id, type: "private", ...prof } as never };
+    }
     return { ok: true, result: (method === "sendMessage" ? { message_id: next++, date: 0, chat: { id: p.chat_id, type: "private" } } : true) as never };
   });
   const santa = new SantaStore(repo.db);
-  return { repo, deps, bot, calls, santa };
+  return { repo, deps, bot, calls, santa, profiles };
 }
 
 let uid = 100;
@@ -375,6 +382,34 @@ describe("админ", () => {
     // Участник видит подопечного в разделе.
     await s.bot.handleUpdate(text("/santa", 11));
     expect(lastText(s)).toContain("🎁 Твой подопечный:");
+  });
+
+  it("/stata_santa связывает ФИО с Telegram: @ник, иначе ссылка на профиль по id; МАКС и «анонимность» — без ссылки (решение 186)", async () => {
+    const s = setup();
+    s.profiles[11] = { first_name: "Аня", username: "anya_m" };
+    s.profiles[12] = { first_name: "Боря", last_name: "С." };
+    await register(s, 11, "Аня Морозова");
+    await register(s, 12, "Боря Снегов");
+    await register(s, 13, "Вера Ёлкина");
+    await register(s, 14, "Гоша Тихий");
+    s.repo.db.prepare("UPDATE users SET anon = 1 WHERE id = 14").run();
+    s.calls.length = 0;
+    await s.bot.handleUpdate(text("/stata_santa", ADMIN));
+    const stats = lastText(s);
+    expect(stats).toContain("1. Аня Морозова</b> · @anya_m");
+    expect(stats).toContain('2. Боря Снегов</b> · <a href="tg://user?id=12">Боря С.</a>');
+    expect(stats).toContain('3. Вера Ёлкина</b> · <a href="tg://user?id=13">профиль</a>');
+    expect(stats).not.toContain("tg://user?id=14");
+    expect(s.calls.filter((c) => c.method === "getChat").map((c) => c.payload.chat_id)).not.toContain(14);
+    // Повторно в течение 6 часов Telegram не спрашиваем.
+    s.calls.length = 0;
+    await s.bot.handleUpdate(text("/stata_santa", ADMIN));
+    expect(s.calls.some((c) => c.method === "getChat")).toBe(false);
+    expect(s.santa.player(11)!.tgUsername).toBe("anya_m");
+  });
+
+  it("ссылку на профиль Telegram не принял — список уходит с id текстом", () => {
+    expect(stripProfileLinks('<b>1. Вера</b> · <a href="tg://user?id=13">профиль</a>')).toBe("<b>1. Вера</b> · профиль, id <code>13</code>");
   });
 
   it("удалили после жеребьёвки, записались новые — второе распределение даёт пары оставшимся без пары, готовые не трогает", async () => {

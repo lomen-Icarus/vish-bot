@@ -788,4 +788,9 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE vb_claims ADD COLUMN file_id INTEGER;
   ALTER TABLE vb_orders ADD COLUMN photo_file_id INTEGER;
   ALTER TABLE vb_members ADD COLUMN expelled_at TEXT;`,
+  // 186: Тайный Санта — с кем связать ФИО в /stata_santa: ник и имя в Telegram (getChat
+  // через бота, куда человек записывался), когда проверяли. МАКС — без них.
+  `ALTER TABLE santa_players ADD COLUMN tg_username TEXT;
+  ALTER TABLE santa_players ADD COLUMN tg_name TEXT;
+  ALTER TABLE santa_players ADD COLUMN tg_checked_at TEXT;`,
 ];
