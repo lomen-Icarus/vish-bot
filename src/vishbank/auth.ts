@@ -24,13 +24,16 @@ export interface VbAuthDeps {
    * в Telegram — по нику, в МАКС — по id или нику из третьей колонки.
    * Нашёлся — счёт привязывается сам, без поиска себя и подтверждения.
    */
-  whoIs?: (platform: VbPlatform, user: { id: number; username?: string | null }) => string | { fio: string; byId: boolean } | null;
+  whoIs?: (platform: VbPlatform, user: { id: number; username?: string | null }) => string | { fio: string; byId: boolean; ids?: { tg: number[]; max: number[] } } | null;
   /** Усиленная анонимность в настройках бота: «не связываю аккаунт с человеком из списка» — базу людей не смотрим. */
   isAnon?: (uid: number) => boolean;
 }
 
-/** fioById — найден по неизменному id, а не по нику (ник в Telegram можно сменить и занять чужой). */
-export type VbAuth = { ok: true; uid: number; platform: VbPlatform; fio: string | null; fioById?: boolean } | { ok: false; status: number; error: string };
+/**
+ * fioById — найден по неизменному id, а не по нику (ник в Telegram можно сменить и занять чужой).
+ * mates — uid того же человека в другом мессенджере: id из той же строки базы людей (решение 185).
+ */
+export type VbAuth = { ok: true; uid: number; platform: VbPlatform; fio: string | null; fioById?: boolean; mates?: number[] } | { ok: false; status: number; error: string };
 
 export function authVb(deps: VbAuthDeps, initData: string, platform: string, now = Date.now()): VbAuth {
   const p: VbPlatform = platform === "max" ? "max" : "tg";
@@ -44,5 +47,8 @@ export function authVb(deps: VbAuthDeps, initData: string, platform: string, now
   const who = deps.isAnon?.(uid) ? null : (deps.whoIs?.(p, { id: check.user.id, username: check.user.username ?? null }) ?? null);
   const fio = typeof who === "string" ? who : (who?.fio ?? null);
   const byId = typeof who === "object" && who !== null ? { fioById: who.byId } : {};
-  return { ok: true, uid, platform: p, fio, ...byId };
+  // Второй мессенджер того же человека — только по id: Telegram-id и есть uid, МАКС — через мост.
+  const other = typeof who === "object" && who !== null && who.ids ? (p === "tg" ? who.ids.max.map((id) => deps.maxUid(id)) : who.ids.tg) : [];
+  const mates = other.filter((x): x is number => typeof x === "number" && x !== uid);
+  return { ok: true, uid, platform: p, fio, ...byId, ...(mates.length ? { mates } : {}) };
 }

@@ -44,6 +44,8 @@ export interface AuditInput {
   canAward: (userId: number) => boolean;
   /** Глава комитета или админ — для спецначислений (решение 170). */
   canHead?: (userId: number) => boolean;
+  /** Вторые входы карт (решение 185): карта → uid аккаунта из другого мессенджера. Это тоже владелец. */
+  aliases?: Map<number, number[]>;
   /** Последний выданный номер строки (sqlite_sequence); 0 — неизвестно. */
   sequence?: number;
 }
@@ -57,6 +59,8 @@ export function auditLedger(a: AuditInput): AuditResult {
     if (problems.length < MAX_PROBLEMS) problems.push({ level, op, text });
   };
   const members = new Map(a.members.map((m) => [m.id, m]));
+  // Владелец карты — её аккаунт и второй вход из другого мессенджера.
+  const owns = (m: Member, uid: number): boolean => m.userId === uid || (a.aliases?.get(m.id) ?? []).includes(uid);
   const claims = new Map(a.claims.map((c) => [c.id, c]));
   const orders = new Map(a.orders.map((o) => [o.id, o]));
   const claimOps = new Map<number, number>();
@@ -194,9 +198,9 @@ export function auditLedger(a: AuditInput): AuditResult {
     if ((o.kind === "earn" || o.kind === "prize" || o.kind === "penalty" || o.kind === "fix") && o.actorId !== null) {
       if ((o.kind === "earn" || o.kind === "prize") && o.ref === "head" && a.canHead && !a.canHead(o.actorId)) add("warn", o.id, `Строка ${o.id}: спецначисление провёл ${o.actorId} — сейчас не председатель и не админ.`);
       if (!a.canAward(o.actorId)) add("warn", o.id, `Строка ${o.id}: провёл ${o.actorId} — сейчас не в оргкомитете и не админ (мог выйти из оргкомитета позже).`);
-      if ((o.kind === "earn" || o.kind === "prize") && m && m.userId !== null && m.userId === o.actorId) add("error", o.id, `Строка ${o.id}: начислил сам себе (карта ${card(o.memberId)}).`);
+      if ((o.kind === "earn" || o.kind === "prize") && m && m.userId !== null && owns(m, o.actorId)) add("error", o.id, `Строка ${o.id}: начислил сам себе (карта ${card(o.memberId)}).`);
     }
-    if ((o.kind === "transfer_out" || o.kind === "spend") && m && o.actorId !== null && m.userId !== null && o.actorId !== m.userId) add("error", o.id, `Строка ${o.id}: списание с карты ${card(o.memberId)} провёл не её владелец.`);
+    if ((o.kind === "transfer_out" || o.kind === "spend") && m && o.actorId !== null && m.userId !== null && !owns(m, o.actorId)) add("error", o.id, `Строка ${o.id}: списание с карты ${card(o.memberId)} провёл не её владелец.`);
   });
 
   for (const c of a.claims) {

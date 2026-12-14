@@ -230,6 +230,18 @@ export class KnownPeople {
   }
 
   /**
+   * Числовые id человека из его строки: Telegram и МАКС (решение 185). По ним
+   * ВИШБанк склеивает два входа одного человека: ник не годится, его можно
+   * сменить и занять. id, общий на двоих, выкинут ещё при загрузке.
+   */
+  idsOf(person: KnownPerson): { tg: number[]; max: number[] } {
+    this.reloadIfChanged();
+    const ids = (keys: string[]) => keys.filter((k) => k.startsWith("id:")).map((k) => Number(k.slice(3))).filter((n) => Number.isSafeInteger(n) && n > 0);
+    const e = this.entries.find((x) => x.person === person);
+    return e ? { tg: ids(e.tg), max: ids(e.max) } : { tg: [], max: [] };
+  }
+
+  /**
    * Пользуется ли этот человек ботом. Сверка идёт внутри модуля, чтобы ник
    * нигде не всплыл: наружу уходит только вердикт. Четыре ответа, и «не знаю»
    * тут не одно и то же, что «нет»: см. KnownStatus.

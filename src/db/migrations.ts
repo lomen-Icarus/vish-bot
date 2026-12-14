@@ -793,4 +793,16 @@ export const MIGRATIONS: string[] = [
   `ALTER TABLE santa_players ADD COLUMN tg_username TEXT;
   ALTER TABLE santa_players ADD COLUMN tg_name TEXT;
   ALTER TABLE santa_players ADD COLUMN tg_checked_at TEXT;`,
+  // 185: ВИШБанк — второй вход в ту же карту из другого мессенджера (Telegram ⇄ МАКС).
+  // Владелец карты остаётся в vb_members.user_id, второй аккаунт — здесь. by_id = 1 —
+  // склеен сам: оба id в одной строке базы людей; 0 — подтвердил оргкомитет.
+  `CREATE TABLE vb_aliases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uid INTEGER NOT NULL UNIQUE,
+    member_id INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    by_id INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX vb_aliases_member ON vb_aliases (member_id);`,
 ];

@@ -785,6 +785,8 @@ section{margin-top:20px}
   function onboarding() {
     var o = S.onboarding || {};
     var err = h("div", { cls: "err" });
+    // Попросил вход в карту, открытую из другого мессенджера (решение 185): ждём оргкомитет.
+    if (o.second) return h("div", null, h("div", { cls: "top" }, h("div", { cls: "brand" }, logo(), "ВИШБанк")), h("div", { cls: "box", style: "margin-top:20px" }, h("p", { text: "Твоя ВИШ-карта уже открыта из " + o.second.from + ". Оргкомитет проверит, что это ты, и она откроется и здесь — бот пришлёт весточку." })));
     if (!o.groupKey) return h("div", null, h("div", { cls: "top" }, h("div", { cls: "brand" }, logo(), "ВИШБанк")), h("div", { cls: "box", style: "margin-top:20px" }, h("p", { text: "Сначала выбери свою группу в боте — команда /group. Потом открой ВИШБанк снова." })));
     var list = h("div");
     function draw() {
@@ -792,7 +794,7 @@ section{margin-top:20px}
       if (!ob.found) return;
       if (!ob.found.length) list.appendChild(h("div", { cls: "empty" }, "В списке премии " + o.groupTitle + " такой фамилии нет."));
       ob.found.forEach(function (p) {
-        list.appendChild(h("div", { cls: "list", style: "margin-top:10px" }, h("div", { cls: "li" }, h("span", { cls: "dot", text: "?" }), h("span", { cls: "tx" }, h("span", { cls: "t", text: p.name }), h("span", { cls: "s", text: o.groupTitle + " · в списке премии" })),
+        list.appendChild(h("div", { cls: "list", style: "margin-top:10px" }, h("div", { cls: "li" }, h("span", { cls: "dot", text: "?" }), h("span", { cls: "tx" }, h("span", { cls: "t", text: p.name }), h("span", { cls: "s", text: o.groupTitle + (p.second ? " · карта открыта из " + p.second : " · в списке премии") })),
           p.taken ? h("span", { cls: "s", text: "уже привязан" }) : h("button", { cls: "btn small", onclick: function () { api("link", { id: p.id }).then(function () { haptic("success"); reload(); }).catch(function (e) { err.textContent = e.message; }); } }, "Это я"))));
       });
     }
@@ -887,12 +889,15 @@ section{margin-top:20px}
   function staffLinks() {
     if (!st.data.links.length) return h("div", { cls: "empty" }, "Новых привязок нет.");
     return h("div", null, st.data.links.map(function (m) {
-      return h("div", { cls: "box", style: "margin-top:10px" }, h("b", { text: m.who }), h("div", { style: "font-size:13px;color:var(--muted)", text: m.group + (m.selfMade ? " · нет в списке премии, завёл сам" : "") }),
+      // Второй вход в карту из другого мессенджера (решение 185): своя кнопка и владелец рядом.
+      var op = m.alias ? "confirmAlias" : "confirmLink", id = m.alias || m.id;
+      return h("div", { cls: "box", style: "margin-top:10px" }, h("b", { text: m.who }), h("div", { style: "font-size:13px;color:var(--muted)", text: m.group + (m.alias ? " · второй вход в карту" : m.selfMade ? " · нет в списке премии, завёл сам" : "") }),
         h("div", { style: "font-size:13px;margin-top:6px", text: "Аккаунт: " + (m.account || "неизвестен") }),
+        m.alias ? h("div", { style: "font-size:13px;margin-top:4px", text: "Карта уже открыта: " + (m.owner || "неизвестен") }) : null,
         m.groupChanged ? h("div", { cls: "err", style: "margin-top:6px", text: "Группу в боте сменил " + dateRu(m.groupChanged) + " — проверь, что он правда из " + m.group }) : null,
         h("div", { style: "display:flex;gap:8px;margin-top:12px" },
-          h("button", { cls: "btn ghost small", style: "flex:1", onclick: function () { act("confirmLink", { id: m.id, yes: false }, "Отклонено"); } }, "Не он"),
-          h("button", { cls: "btn small", style: "flex:1", onclick: function () { act("confirmLink", { id: m.id, yes: true }, "Подтверждено"); } }, "Подтвердить")));
+          h("button", { cls: "btn ghost small", style: "flex:1", onclick: function () { act(op, { id: id, yes: false }, "Отклонено"); } }, "Не он"),
+          h("button", { cls: "btn small", style: "flex:1", onclick: function () { act(op, { id: id, yes: true }, "Подтверждено"); } }, "Подтвердить")));
     }), h("p", { cls: "note", text: "Подтверди, только если знаешь, что этот аккаунт — правда этот студент." }));
   }
   function staffIssue(err) {
