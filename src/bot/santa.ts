@@ -31,6 +31,7 @@ import { SantaStore, type SantaInput, type SantaPlayer, type SantaVia } from "..
 import { planDraw, unpairedCount } from "../santa/draw.js";
 import { chunkBlocks } from "./handlers/calFeeds.js";
 import { logger } from "../logger.js";
+import { MAX_UID_BASE } from "../max/store.js";
 
 export const santaHandlers = new Composer<BotContext>();
 
@@ -521,7 +522,62 @@ function fmtWhen(iso: string): string {
 }
 
 /** /stata_santa: кто записался, что хочет, когда; после жеребьёвки — кто кому дарит. */
-export function statsBlocks(s: SantaStore): { blocks: string[]; players: SantaPlayer[]; unpaired: number; done: number } {
+/** Кто участник для связи (решение 186): из МАКС (ссылки на Telegram нет) или с «анонимностью» (ссылку не даём). */
+interface PlayerKind {
+  max: boolean;
+  anon: boolean;
+}
+
+function kindOf(repo: Repo, userId: number): PlayerKind {
+  return { max: userId > MAX_UID_BASE || repo.maxIdOf(userId) != null, anon: repo.getUser(userId)?.anon ?? false };
+}
+
+/** Как связаться: @ник, иначе ссылка на профиль по id (Telegram откроет его у админа), МАКС — пометка. */
+export function contactOf(p: SantaPlayer, kind: PlayerKind): string {
+  if (kind.max) return " · МАКС";
+  if (kind.anon) return "";
+  if (p.tgUsername) return ` · @${esc(p.tgUsername)}`;
+  return ` · <a href="tg://user?id=${p.userId}">${p.tgName ? esc(p.tgName) : "профиль"}</a>`;
+}
+
+/** Профиль Telegram устаревает: ник могут сменить. Проверяем не чаще раза в 6 часов. */
+const PROFILE_TTL = 6 * 60 * 60_000;
+
+/**
+ * Узнать ники и имена участников в Telegram (решение 186): getChat через бота,
+ * куда человек записывался, потом через другого. Тем, кто записался только в
+ * Санта-бота, ВИШ бот ник не знает — поэтому спрашиваем, а не берём из users.
+ */
+export async function refreshProfiles(deps: Pick<Deps, "repo" | "santaApi" | "mainApi">, fallback: Api, s: SantaStore, now = Date.now()): Promise<number> {
+  let asked = 0;
+  for (const p of s.players()) {
+    if (p.tgCheckedAt && now - Date.parse(p.tgCheckedAt) < PROFILE_TTL) continue;
+    const kind = kindOf(deps.repo, p.userId);
+    if (kind.max || kind.anon) continue;
+    const main = deps.mainApi ?? fallback;
+    const santa = deps.santaApi ?? null;
+    const order = (p.via === "santa" ? [santa, main] : [main, santa]).filter((a): a is Api => !!a);
+    let found = false;
+    for (const api of order) {
+      try {
+        const c = await api.getChat(p.userId);
+        if (c.type !== "private") continue;
+        const name = [c.first_name, c.last_name].filter(Boolean).join(" ").trim();
+        s.setTgProfile(p.userId, c.username ?? null, name || null);
+        found = true;
+        break;
+      } catch {
+        // Человек не запускал этого бота или заблокировал его — пробуем другой.
+      }
+    }
+    if (!found) s.setTgProfile(p.userId, p.tgUsername, p.tgName);
+    asked++;
+  }
+  if (asked) logger.info({ asked }, "santa: profiles refreshed");
+  return asked;
+}
+
+export function statsBlocks(s: SantaStore, repo?: Repo): { blocks: string[]; players: SantaPlayer[]; unpaired: number; done: number } {
   const players = s.players();
   const byId = new Map(players.map((p) => [p.userId, p]));
   const done = players.filter((p) => p.done);
@@ -535,7 +591,8 @@ export function statsBlocks(s: SantaStore): { blocks: string[]; players: SantaPl
     `🎅 <b>Тайный Санта</b>: записались <b>${done.length}</b>${players.length > done.length ? `, не закончили ${players.length - done.length}` : ""}${drawn ? `; без пары ${unpaired}` : ""}.`,
   ];
   players.forEach((p, i) => {
-    const lines = [`<b>${i + 1}. ${esc(p.name)}</b>${p.via === "santa" ? " · через Санта-бота" : ""}${p.done ? "" : " — <i>не закончил регистрацию</i>"}`, `🕓 ${fmtWhen(p.registeredAt)} · 🎁 ${p.wishes ? esc(p.wishes.slice(0, 300)) : "—"}`];
+    const contact = repo ? contactOf(p, kindOf(repo, p.userId)) : "";
+    const lines = [`<b>${i + 1}. ${esc(p.name)}</b>${contact}${p.via === "santa" ? " · через Санта-бота" : ""}${p.done ? "" : " — <i>не закончил регистрацию</i>"}`, `🕓 ${fmtWhen(p.registeredAt)} · 🎁 ${p.wishes ? esc(p.wishes.slice(0, 300)) : "—"}`];
     if (p.done && drawn) {
       const to = p.recipientId != null ? byId.get(p.recipientId) : null;
       const from = s.santaOf(p.userId);
@@ -553,14 +610,28 @@ function statsKeyboard(unpaired: number, done: number, drawn: boolean): InlineKe
 
 async function sendStats(ctx: BotContext): Promise<void> {
   const s = store(ctx);
-  const { blocks, unpaired, done } = statsBlocks(s);
+  await refreshProfiles(ctx.deps, ctx.api, s).catch((err) => logger.warn({ err: String(err).slice(0, 200) }, "santa: profiles not refreshed"));
+  const { blocks, unpaired, done } = statsBlocks(s, ctx.deps.repo);
   const tail = "Убрать участника: <code>/santa_del номер</code>.";
   const parts = chunkBlocks([...blocks, tail], "\n\n");
   const kb = statsKeyboard(unpaired, done, s.assigned().size > 0);
   for (let i = 0; i < parts.length; i++) {
     const last = i === parts.length - 1;
-    await ctx.reply(parts[i]!, { parse_mode: "HTML", ...(last && kb ? { reply_markup: kb } : {}) });
+    const opts = { parse_mode: "HTML" as const, ...(last && kb ? { reply_markup: kb } : {}) };
+    try {
+      await ctx.reply(parts[i]!, opts);
+    } catch (err) {
+      // Telegram может не принять ссылку на профиль по id (скрытый аккаунт) — тогда без ссылок, с id текстом.
+      if (!parts[i]!.includes("tg://user?id=")) throw err;
+      logger.info({ err: String(err).slice(0, 200) }, "santa: stats sent without profile links");
+      await ctx.reply(stripProfileLinks(parts[i]!), opts);
+    }
   }
+}
+
+/** «<a href="tg://user?id=5">Егор</a>» → «Егор, id <code>5</code>». */
+export function stripProfileLinks(html: string): string {
+  return html.replace(/<a href="tg:\/\/user\?id=(\d+)">(.*?)<\/a>/g, "$2, id <code>$1</code>");
 }
 
 admin.command(["stata_santa", "santa_stats"], sendStats);

@@ -120,8 +120,11 @@ describe("отдельный Санта-бот", () => {
     // В статистике видно, кто пришёл через Санта-бота.
     await s.vish.handleUpdate(text("/stata_santa", ADMIN));
     const stats = s.calls.filter((c) => c.bot === "vish" && c.method === "sendMessage").pop()!.payload.text as string;
-    expect(stats).toContain("Аня</b> · через Санта-бота");
-    expect(stats).not.toContain("Вера</b> · через");
+    expect(stats).toMatch(/Аня<\/b> · <a href="tg:\/\/user\?id=21">[^<]*<\/a> · через Санта-бота/);
+    expect(stats).not.toMatch(/Вера<\/b>.* · через/);
+    // Ник ищем через бота, куда человек записывался: Аню — сначала через Санта-бота.
+    const asked = s.calls.filter((c) => c.method === "getChat" && c.payload.chat_id === 21);
+    expect(asked[0]?.bot).toBe("santa");
   });
 
   it("свой бот не может написать (заблокировал, не запускал) — пишет другой", async () => {
