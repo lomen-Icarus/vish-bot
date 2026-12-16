@@ -33,7 +33,7 @@ export function vbApi(bank: VishBank, auth: VbAuthDeps, body: Record<string, unk
         case "link":
           return bank.link(v, id);
         case "linkNew":
-          return bank.linkNew(v, String(body.fio ?? ""));
+          return bank.linkNew(v, String(body.fio ?? ""), body.group);
         case "claim":
           return bank.claim(v, body);
         case "order":

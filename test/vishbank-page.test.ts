@@ -114,6 +114,30 @@ describe("ВИШБанк: страница (DOM)", () => {
     expect(p.errors).toEqual([]);
   });
 
+  it("без группы в боте банк открывается: поиск по всем группам и выбор группы для новой карты", async () => {
+    const { bank, store } = bankSetup();
+    bank.importRows("Иванов Иван Иванович;12-25;14;10", 1, (q) => findGroup(GROUPS, q));
+    const p = await openPage(bank, 510);
+    expect(p.text()).not.toContain("/group");
+    expect(p.text()).not.toContain("из настроек бота");
+    const q = [...p.doc.querySelectorAll("input")].find((i) => i.getAttribute("placeholder") === "Иванов")! as unknown as HTMLInputElement;
+    q.value = "Иван";
+    q.dispatchEvent(new p.w.Event("input") as unknown as Event);
+    await p.until(() => p.text().includes("ВИШ-12-25 · в списке премии"), "нашёлся с группой");
+    p.button("Меня нет в списке").click();
+    await p.until(() => p.text().includes("Завести карту"), "форма новой карты");
+    const fio = [...p.doc.querySelectorAll("input")].find((i) => i.getAttribute("placeholder") === "Иванов Иван Иванович")! as unknown as HTMLInputElement;
+    fio.value = "Новиков Ник Никович";
+    fio.dispatchEvent(new p.w.Event("input") as unknown as Event);
+    p.button("Завести карту").click();
+    await p.until(() => p.text().includes("Выбери свою группу"), "просит группу");
+    p.button("ВИШ-14-25").click();
+    p.button("Завести карту").click();
+    await p.until(() => p.text().includes("ВИШ-карта"), "главная");
+    expect(store.memberByUser(510)).toMatchObject({ groupKey: "виш-14-25" });
+    expect(p.errors).toEqual([]);
+  });
+
   it("заявка: стёртая дата не роняет экран", async () => {
     const { bank, user } = bankSetup();
     user(500, "виш-12-25");

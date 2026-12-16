@@ -343,11 +343,13 @@ export class VishBank {
     };
     if (!m) {
       const g = this.d.userGroup(v.uid);
+      // Без группы в боте банк всё равно открывается (решение 188): ищем по всем
+      // группам, а для «меня нет в списке» группу выбирают прямо здесь.
       // Попросил второй вход в карту из другого мессенджера — ждёт оргкомитет, карты пока не видно.
       const wait = this.d.store.aliasByUid(this.actor(v));
       const owner = wait?.state === "pending" ? this.d.store.member(wait.memberId)?.userId : null;
       const second = owner != null ? { second: { from: FROM[platformOf(owner)] } } : {};
-      return { ...common, me: null, onboarding: { groupKey: g, groupTitle: g ? this.groupTitle(g) : null, ...second } };
+      return { ...common, me: null, onboarding: { groupKey: g, groupTitle: g ? this.groupTitle(g) : null, groups: g ? [] : this.d.groups().map((x) => ({ key: x.key, title: x.title })), ...second } };
     }
     const year = this.year();
     const expelled = this.expelled(m);
@@ -504,22 +506,20 @@ export class VishBank {
     return this.d.store.member(m.id);
   }
 
-  /** Поиск себя в списке премии своей группы по началу фамилии. */
+  /** Поиск себя в списке премии по началу фамилии: в своей группе, а без группы в боте — во всех. */
   find(v: Viewer, surname: string): Json {
     const g = this.d.userGroup(v.uid);
-    if (!g) throw new VbError("Сначала выбери группу в боте: /group.");
     const q = normName(surname);
     if (q.length < 2) throw new VbError("Напиши фамилию.");
-    const found = this.d.store
-      .membersOfGroup(g)
+    const found = (g ? this.d.store.membersOfGroup(g) : this.d.store.allMembers())
       .filter((m) => normName(m.fio).startsWith(q))
       .slice(0, 5)
       .map((m) => {
         // Карта открыта из другого мессенджера — можно попросить второй вход (решение 185).
         const second = this.gluable(m, this.actor(v));
-        return { id: m.id, name: initials(m.fio), taken: !second && m.userId !== null && m.userId !== v.uid, ...(second ? { second: FROM[platformOf(m.userId!)] } : {}) };
+        return { id: m.id, name: initials(m.fio), group: this.groupTitle(m.groupKey), taken: !second && m.userId !== null && m.userId !== v.uid, ...(second ? { second: FROM[platformOf(m.userId!)] } : {}) };
       });
-    return { found, groupTitle: this.groupTitle(g) };
+    return { found, groupTitle: g ? this.groupTitle(g) : null };
   }
 
   /** «Это я»: привязка ждёт оргкомитет; баланс уже виден. */
@@ -528,7 +528,7 @@ export class VishBank {
     this.noPendingSecond(v);
     const m = this.d.store.member(memberId);
     const g = this.d.userGroup(v.uid);
-    if (!m || m.groupKey !== g) throw new VbError("Такой строки в списке твоей группы нет.");
+    if (!m || (g !== null && m.groupKey !== g)) throw new VbError("Такой строки в списке твоей группы нет.");
     if (this.gluable(m, this.actor(v))) {
       const me = this.actor(v);
       this.d.store.setAlias(me, m.id, "pending", false);
@@ -549,11 +549,13 @@ export class VishBank {
   }
 
   /** «Меня нет в списке»: новый счёт с нулём, тоже ждёт оргкомитет. */
-  linkNew(v: Viewer, fioRaw: string): Json {
+  linkNew(v: Viewer, fioRaw: string, groupRaw?: unknown): Json {
     if (this.d.store.memberByUser(v.uid)) throw new VbError("Карта уже привязана.");
     this.noPendingSecond(v);
-    const g = this.d.userGroup(v.uid);
-    if (!g) throw new VbError("Сначала выбери группу в боте: /group.");
+    // Группа из настроек бота главнее; без неё — та, что выбрали в банке.
+    const picked = typeof groupRaw === "string" && this.group(groupRaw) ? groupRaw : null;
+    const g = this.d.userGroup(v.uid) ?? picked;
+    if (!g) throw new VbError("Выбери свою группу.");
     const fio = cleanFio(fioRaw);
     if (!fio) throw new VbError("Напиши фамилию, имя и отчество полностью.");
     if (this.d.store.findMember(fio, g)) throw new VbError("Ты уже есть в списке — найди себя по фамилии.");

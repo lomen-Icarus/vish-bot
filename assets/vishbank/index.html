@@ -781,20 +781,19 @@ section{margin-top:20px}
   }
 
   // ---------- первый вход ----------
-  var ob = { q: "", found: null, mode: "find", fio: "" };
+  var ob = { q: "", found: null, mode: "find", fio: "", group: "" };
   function onboarding() {
     var o = S.onboarding || {};
     var err = h("div", { cls: "err" });
     // Попросил вход в карту, открытую из другого мессенджера (решение 185): ждём оргкомитет.
     if (o.second) return h("div", null, h("div", { cls: "top" }, h("div", { cls: "brand" }, logo(), "ВИШБанк")), h("div", { cls: "box", style: "margin-top:20px" }, h("p", { text: "Твоя ВИШ-карта уже открыта из " + o.second.from + ". Оргкомитет проверит, что это ты, и она откроется и здесь — бот пришлёт весточку." })));
-    if (!o.groupKey) return h("div", null, h("div", { cls: "top" }, h("div", { cls: "brand" }, logo(), "ВИШБанк")), h("div", { cls: "box", style: "margin-top:20px" }, h("p", { text: "Сначала выбери свою группу в боте — команда /group. Потом открой ВИШБанк снова." })));
     var list = h("div");
     function draw() {
       list.replaceChildren();
       if (!ob.found) return;
-      if (!ob.found.length) list.appendChild(h("div", { cls: "empty" }, "В списке премии " + o.groupTitle + " такой фамилии нет."));
+      if (!ob.found.length) list.appendChild(h("div", { cls: "empty" }, o.groupKey ? "В списке премии " + o.groupTitle + " такой фамилии нет." : "В списке премии такой фамилии нет."));
       ob.found.forEach(function (p) {
-        list.appendChild(h("div", { cls: "list", style: "margin-top:10px" }, h("div", { cls: "li" }, h("span", { cls: "dot", text: "?" }), h("span", { cls: "tx" }, h("span", { cls: "t", text: p.name }), h("span", { cls: "s", text: o.groupTitle + (p.second ? " · карта открыта из " + p.second : " · в списке премии") })),
+        list.appendChild(h("div", { cls: "list", style: "margin-top:10px" }, h("div", { cls: "li" }, h("span", { cls: "dot", text: "?" }), h("span", { cls: "tx" }, h("span", { cls: "t", text: p.name }), h("span", { cls: "s", text: (p.group || o.groupTitle) + (p.second ? " · карта открыта из " + p.second : " · в списке премии") })),
           p.taken ? h("span", { cls: "s", text: "уже привязан" }) : h("button", { cls: "btn small", onclick: function () { api("link", { id: p.id }).then(function () { haptic("success"); reload(); }).catch(function (e) { err.textContent = e.message; }); } }, "Это я"))));
       });
     }
@@ -804,12 +803,13 @@ section{margin-top:20px}
       ? [h("div", { cls: "field" }, h("label", { text: "Фамилия" }), h("input", { value: ob.q, placeholder: "Иванов", autocomplete: "family-name", oninput: function (e) { ob.q = e.target.value; clearTimeout(tmr); tmr = setTimeout(function () { if (ob.q.trim().length < 2) { ob.found = null; draw(); return; } api("find", { q: ob.q }).then(function (r) { ob.found = r.found; draw(); }).catch(function (e) { err.textContent = e.message; }); }, 300); } })), list,
          h("section", { cls: "center" }, h("button", { cls: "link", onclick: function () { ob.mode = "new"; render(); } }, "Меня нет в списке"))]
       : [h("div", { cls: "field" }, h("label", { text: "Фамилия, имя и отчество" }), h("input", { value: ob.fio, placeholder: "Иванов Иван Иванович", oninput: function (e) { ob.fio = e.target.value; } })),
-         h("section", null, h("button", { cls: "btn", onclick: function () { api("linkNew", { fio: ob.fio }).then(function () { haptic("success"); reload(); }).catch(function (e) { err.textContent = e.message; }); } }, "Завести карту")),
+         o.groupKey ? null : h("div", { cls: "field" }, h("label", { text: "Группа" }), h("div", { cls: "pills" }, (o.groups || []).map(function (g) { return h("button", { cls: "pill" + (ob.group === g.key ? " on" : ""), onclick: function () { ob.group = g.key; render(); } }, g.title); }))),
+         h("section", null, h("button", { cls: "btn", onclick: function () { if (!o.groupKey && !ob.group) { err.textContent = "Выбери свою группу."; return; } api("linkNew", { fio: ob.fio, group: ob.group }).then(function () { haptic("success"); reload(); }).catch(function (e) { err.textContent = e.message; }); } }, "Завести карту")),
          h("section", { cls: "center" }, h("button", { cls: "link", onclick: function () { ob.mode = "find"; render(); } }, "Найти себя в списке"))];
     return h("div", null,
       h("div", { cls: "top" }, h("div", { cls: "brand" }, logo(), "ВИШБанк")),
       h("div", { style: "margin-top:8px" }, h("h1", { text: "Твои ВИШенки, мерч и рейтинг премии — в одном месте" }), h("p", { cls: "note", style: "margin-left:0", text: "Найдём тебя в списке премии." })),
-      h("div", { cls: "rows", style: "margin-top:16px" }, h("div", null, h("span", { text: "Группа · из настроек бота" }), h("span", { text: o.groupTitle }))),
+      o.groupKey ? h("div", { cls: "rows", style: "margin-top:16px" }, h("div", null, h("span", { text: "Группа · из настроек бота" }), h("span", { text: o.groupTitle }))) : null,
       body, err,
       h("p", { cls: "note", text: "Оргкомитет одним нажатием подтвердит, что это ты. До этого баланс уже виден, а обмен и переводы откроются после подтверждения." }));
   }

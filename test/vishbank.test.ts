@@ -123,7 +123,7 @@ describe("ВИШБанк: путь студента", () => {
     user(500, "виш-12-25");
     expect(bank.state({ uid: 500 })).toMatchObject({ me: null, onboarding: { groupTitle: "ВИШ-12-25" } });
     const found = bank.find({ uid: 500 }, "иван") as { found: Array<{ id: number; name: string }> };
-    expect(found.found).toEqual([{ id: expect.any(Number), name: "Иванов И. И.", taken: false }]);
+    expect(found.found).toEqual([{ id: expect.any(Number), name: "Иванов И. И.", group: "ВИШ-12-25", taken: false }]);
     bank.link({ uid: 500 }, found.found[0]!.id);
     expect(sent.at(-1)).toMatchObject({ uid: 1 }); // оргкомитета нет — пишем админу
 
@@ -137,6 +137,22 @@ describe("ВИШБанк: путь студента", () => {
     expect(() => bank.staffState({ uid: 500 })).toThrow(/оргкомитета/);
     bank.confirmLink({ uid: 1 }, found.found[0]!.id, true);
     expect(sent.at(-1)).toMatchObject({ uid: 500, html: expect.stringMatching(/подтвердил/) });
+  });
+
+  it("без группы в боте: поиск по всем группам, «меня нет» — с выбором группы", () => {
+    const { bank, store } = setup();
+    bank.importRows("Иванов Иван Иванович;12-25;14;10\nИванова Мария;14-25;2", 1, find);
+    const st = bank.state({ uid: 501 }) as { onboarding: { groupKey: string | null; groups: Array<{ key: string; title: string }> } };
+    expect(st.onboarding.groupKey).toBeNull();
+    expect(st.onboarding.groups.map((x) => x.title)).toEqual(["ВИШ-12-25", "ВИШ-14-25", "ВИШ-11-24"]);
+    const found = bank.find({ uid: 501 }, "иванов") as { found: Array<{ id: number; group: string }> };
+    expect(found.found.map((x) => x.group).sort()).toEqual(["ВИШ-12-25", "ВИШ-14-25"]);
+    bank.link({ uid: 501 }, found.found.find((x) => x.group === "ВИШ-14-25")!.id);
+    expect(store.memberByUser(501)).toMatchObject({ fio: "Иванова Мария", linkState: "pending" });
+    expect(() => bank.linkNew({ uid: 502 }, "Новиков Ник Никович")).toThrow(/Выбери свою группу/);
+    expect(() => bank.linkNew({ uid: 502 }, "Новиков Ник Никович", "нет-такой")).toThrow(/Выбери свою группу/);
+    bank.linkNew({ uid: 502 }, "Новиков Ник Никович", "виш-11-24");
+    expect(store.memberByUser(502)).toMatchObject({ groupKey: "виш-11-24", selfMade: true });
   });
 
   it("заявка → одобрение: +баллы и в рейтинг, и в баланс; дважды не начислить", () => {
