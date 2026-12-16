@@ -252,7 +252,7 @@ async function main(): Promise<void> {
           vbHost: vbHostOf(config.VB_URL),
           vbWhoIs: (platform, user) => {
             const w = platform === "max" ? known.byMaxWho(user.id, user.username) : known.byTelegram(user.id, user.username);
-            return w ? { fio: w.person.name, byId: w.byId } : null;
+            return w ? { fio: w.person.name, byId: w.byId, ids: known.idsOf(w.person) } : null;
           },
           maxBotToken: config.MAX_BOT_TOKEN,
           // Слайды приходят с отдельного сервера записи; рассылку делает бот.

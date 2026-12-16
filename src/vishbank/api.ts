@@ -15,12 +15,13 @@ export function vbApi(bank: VishBank, auth: VbAuthDeps, body: Record<string, unk
   const a = authVb(auth, String(body.initData ?? ""), String(body.platform ?? "tg"), now);
   if (!a.ok) return { status: a.status, json: { error: a.error } };
   if (!bank.canUse(a.uid)) return { status: 403, json: { error: "ВИШБанк скоро откроется — бот пришлёт весточку." } };
-  const v = { uid: a.uid, fio: a.fio, fioById: a.fioById };
+  // Второй вход из другого мессенджера смотрит карту её владельца (решение 185).
+  const v = bank.viewer({ uid: a.uid, fio: a.fio, fioById: a.fioById, mates: a.mates });
   // id — только целое больше нуля: true, "", null не должны стать 1 или 0.
   const id = typeof body.id === "number" || (typeof body.id === "string" && /^\d+$/.test(body.id)) ? Number(body.id) : NaN;
   try {
     const json = ((): Record<string, unknown> => {
-      const needsId = ["link", "order", "cancelOrder", "approve", "reject", "confirmLink", "staffCancel", "staffOps", "fileUrl"];
+      const needsId = ["link", "order", "cancelOrder", "approve", "reject", "confirmLink", "confirmAlias", "staffCancel", "staffOps", "fileUrl"];
       if (needsId.includes(String(body.op)) && !(Number.isInteger(id) && id > 0)) throw new VbError("Не понял, о чём речь: обнови экран.");
       switch (String(body.op ?? "state")) {
         case "state":
@@ -51,6 +52,8 @@ export function vbApi(bank: VishBank, auth: VbAuthDeps, body: Record<string, unk
           return bank.rejectClaim(v, id, body.reason);
         case "confirmLink":
           return bank.confirmLink(v, id, body.yes !== false);
+        case "confirmAlias":
+          return bank.confirmAlias(v, id, body.yes !== false);
         case "issue":
           return bank.issue(v, body.code, body.id, body.photo);
         case "fileStart":

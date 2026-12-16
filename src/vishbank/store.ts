@@ -120,6 +120,27 @@ interface MemberRow {
 }
 const toMember = (r: MemberRow): Member => ({ id: r.id, fio: r.fio, groupKey: r.group_key, cardNo: r.card_no, userId: r.user_id, linkState: r.link_state === "confirmed" ? "confirmed" : r.link_state === "pending" ? "pending" : "none", selfMade: r.self_made === 1, expelledAt: r.expelled_at ?? null });
 
+/** Второй вход в карту: аккаунт другого мессенджера того же человека (решение 185). */
+export interface Alias {
+  id: number;
+  uid: number;
+  memberId: number;
+  state: "pending" | "confirmed";
+  /** Склеен сам: id Telegram и id МАКС стоят в одной строке базы людей. */
+  byId: boolean;
+  createdAt: string;
+}
+
+interface AliasRow {
+  id: number;
+  uid: number;
+  member_id: number;
+  state: string;
+  by_id: number;
+  created_at: string;
+}
+const toAlias = (r: AliasRow): Alias => ({ id: r.id, uid: r.uid, memberId: r.member_id, state: r.state === "confirmed" ? "confirmed" : "pending", byId: r.by_id === 1, createdAt: r.created_at });
+
 interface OpRow {
   id: number;
   member_id: number;
@@ -289,9 +310,18 @@ export class VbStore {
     });
   }
 
-  /** Весь список оргкомитета разом — без запроса на каждого человека в рейтинге. */
+  /**
+   * Весь список оргкомитета разом — без запроса на каждого человека в рейтинге.
+   * Плюс владельцы карт, у которых член оргкомитета — второй вход (решение 185):
+   * человек в оргкомитете с аккаунта МАКС не участвует в премии и картой из Telegram.
+   */
   staffIds(): Set<number> {
-    return new Set((this.db.prepare("SELECT user_id FROM vb_staff").all() as Array<{ user_id: number }>).map((r) => r.user_id));
+    const rows = this.db
+      .prepare(
+        "SELECT user_id FROM vb_staff UNION SELECT m.user_id FROM vb_aliases a JOIN vb_staff s ON s.user_id = a.uid JOIN vb_members m ON m.id = a.member_id WHERE a.state = 'confirmed' AND m.user_id IS NOT NULL",
+      )
+      .all() as Array<{ user_id: number }>;
+    return new Set(rows.map((r) => r.user_id));
   }
 
   /** Итоги года по направлениям и обмены — SQL по всему году, без предела в 100 строк. */
@@ -342,6 +372,53 @@ export class VbStore {
 
   setLink(memberId: number, userId: number | null, state: LinkState): void {
     this.db.prepare("UPDATE vb_members SET user_id = ?, link_state = ? WHERE id = ?").run(userId, state, memberId);
+  }
+
+  // ---- второй вход: Telegram ⇄ МАКС (решение 185) ----
+  alias(id: number): Alias | null {
+    const r = this.db.prepare("SELECT * FROM vb_aliases WHERE id = ?").get(id) as AliasRow | undefined;
+    return r ? toAlias(r) : null;
+  }
+
+  aliasByUid(uid: number): Alias | null {
+    const r = this.db.prepare("SELECT * FROM vb_aliases WHERE uid = ?").get(uid) as AliasRow | undefined;
+    return r ? toAlias(r) : null;
+  }
+
+  aliasesOf(memberId: number): Alias[] {
+    return (this.db.prepare("SELECT * FROM vb_aliases WHERE member_id = ? ORDER BY id").all(memberId) as AliasRow[]).map(toAlias);
+  }
+
+  /** Подтверждённые вторые входы всех карт разом: карта → uid (для аудита). */
+  confirmedAliases(): Map<number, number[]> {
+    const out = new Map<number, number[]>();
+    for (const r of this.db.prepare("SELECT member_id, uid FROM vb_aliases WHERE state = 'confirmed'").all() as Array<{ member_id: number; uid: number }>) out.set(r.member_id, [...(out.get(r.member_id) ?? []), r.uid]);
+    return out;
+  }
+
+  pendingAliases(): Alias[] {
+    return (this.db.prepare("SELECT * FROM vb_aliases WHERE state = 'pending' ORDER BY id").all() as AliasRow[]).map(toAlias);
+  }
+
+  /** Новая просьба или склейка; прошлая запись того же аккаунта заменяется. */
+  setAlias(uid: number, memberId: number, state: "pending" | "confirmed", byId: boolean): Alias {
+    this.db
+      .prepare("INSERT INTO vb_aliases (uid, member_id, state, by_id, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(uid) DO UPDATE SET member_id = excluded.member_id, state = excluded.state, by_id = excluded.by_id, created_at = excluded.created_at")
+      .run(uid, memberId, state, byId ? 1 : 0, nowIso());
+    return this.aliasByUid(uid)!;
+  }
+
+  confirmAlias(id: number): boolean {
+    return this.db.prepare("UPDATE vb_aliases SET state = 'confirmed' WHERE id = ? AND state = 'pending'").run(id).changes > 0;
+  }
+
+  delAlias(id: number): boolean {
+    return this.db.prepare("DELETE FROM vb_aliases WHERE id = ?").run(id).changes > 0;
+  }
+
+  /** Убрать вторые входы карты: все или только ждущие оргкомитет. */
+  delAliasesOf(memberId: number, onlyPending = false): number {
+    return this.db.prepare(`DELETE FROM vb_aliases WHERE member_id = ?${onlyPending ? " AND state = 'pending'" : ""}`).run(memberId).changes;
   }
 
   pendingLinks(): Member[] {
